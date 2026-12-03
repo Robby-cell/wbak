@@ -7,18 +7,17 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 
 use wbak_domain::{
-    DomainError, DomainResult, FileScannerPort, FilterDecision, PathFilterPort,
+    DomainError, DomainResult, FileAttributes, FileScannerPort, FilterDecision, PathFilterPort,
     PortablePathTokenizer, ScannedEntry, ScannedEntryKind, SensitivityClassifierPort,
-    WindowsFileAttributes,
 };
 use wbak_filter::GitignoreMatcher;
 
-pub struct WindowsFileScanner {
+pub struct FileScanner {
     tokenizer: PortablePathTokenizer,
     sensitivity_classifier: Arc<dyn SensitivityClassifierPort>,
 }
 
-impl WindowsFileScanner {
+impl FileScanner {
     pub fn new(
         tokenizer: PortablePathTokenizer,
         sensitivity_classifier: Arc<dyn SensitivityClassifierPort>,
@@ -179,7 +178,7 @@ impl WindowsFileScanner {
     }
 }
 
-impl FileScannerPort for WindowsFileScanner {
+impl FileScannerPort for FileScanner {
     fn scan_paths(
         &self,
         include_paths: &[PathBuf],
@@ -263,14 +262,14 @@ impl FileScannerPort for WindowsFileScanner {
 }
 
 #[cfg(windows)]
-pub fn extract_windows_attributes(meta: &fs::Metadata) -> WindowsFileAttributes {
+pub fn extract_windows_attributes(meta: &fs::Metadata) -> FileAttributes {
     const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
     const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
 
     let raw = meta.file_attributes();
-    WindowsFileAttributes {
+    FileAttributes {
         readonly: (raw & FILE_ATTRIBUTE_READONLY) != 0,
         hidden: (raw & FILE_ATTRIBUTE_HIDDEN) != 0,
         system: (raw & FILE_ATTRIBUTE_SYSTEM) != 0,
@@ -279,9 +278,20 @@ pub fn extract_windows_attributes(meta: &fs::Metadata) -> WindowsFileAttributes 
     }
 }
 
-#[cfg(not(windows))]
-pub fn extract_windows_attributes(meta: &fs::Metadata) -> WindowsFileAttributes {
-    WindowsFileAttributes {
+#[cfg(unix)]
+pub fn extract_windows_attributes(meta: &fs::Metadata) -> FileAttributes {
+    use std::os::unix::fs::PermissionsExt;
+
+    FileAttributes {
+        readonly: meta.permissions().readonly(),
+        unix_mode: Some(meta.permissions().mode() & 0o7777),
+        ..Default::default()
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn extract_windows_attributes(meta: &fs::Metadata) -> FileAttributes {
+    FileAttributes {
         readonly: meta.permissions().readonly(),
         ..Default::default()
     }

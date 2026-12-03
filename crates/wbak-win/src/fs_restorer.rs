@@ -3,52 +3,73 @@ use std::io::Write;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
+#[cfg(windows)]
 use std::process::Command;
 
 use chrono::{DateTime, Utc};
 
-use wbak_domain::{
-    ConflictPolicy, DomainError, DomainResult, FileRestorerPort, WindowsFileAttributes,
-};
+use wbak_domain::{ConflictPolicy, DomainError, DomainResult, FileAttributes, FileRestorerPort};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Default, Clone)]
-pub struct WindowsFileRestorer;
+pub struct FileRestorer;
 
-impl WindowsFileRestorer {
+impl FileRestorer {
     pub fn new() -> Self {
         Self
     }
 
-    fn apply_attributes(target_path: &Path, attributes: &WindowsFileAttributes) {
-        if let Ok(meta) = fs::metadata(target_path) {
-            let mut perms = meta.permissions();
-            if perms.readonly() != attributes.readonly {
-                perms.set_readonly(attributes.readonly);
-                let _ = fs::set_permissions(target_path, perms);
+    fn apply_attributes(target_path: &Path, attributes: &FileAttributes) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            if let Some(mode) = attributes.unix_mode {
+                let _ = fs::set_permissions(target_path, fs::Permissions::from_mode(mode & 0o7777));
+            } else if let Ok(meta) = fs::metadata(target_path) {
+                let cur_mode = meta.permissions().mode() & 0o7777;
+                let new_mode = if attributes.readonly {
+                    cur_mode & !0o222
+                } else {
+                    cur_mode | 0o200
+                };
+                if new_mode != cur_mode {
+                    let _ = fs::set_permissions(target_path, fs::Permissions::from_mode(new_mode));
+                }
             }
         }
 
-        #[cfg(windows)]
+        #[cfg(not(unix))]
         {
-            if attributes.hidden {
-                let _ = Command::new("attrib")
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .arg("+H")
-                    .arg(target_path)
-                    .output();
+            if let Ok(meta) = fs::metadata(target_path) {
+                let mut perms = meta.permissions();
+                if perms.readonly() != attributes.readonly {
+                    perms.set_readonly(attributes.readonly);
+                    let _ = fs::set_permissions(target_path, perms);
+                }
+            }
+
+            #[cfg(windows)]
+            {
+                if attributes.hidden {
+                    let _ = Command::new("attrib")
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .arg("+H")
+                        .arg(target_path)
+                        .output();
+                }
             }
         }
     }
 }
 
-impl FileRestorerPort for WindowsFileRestorer {
+impl FileRestorerPort for FileRestorer {
     fn restore_directory(
         &self,
         target_path: &Path,
-        attributes: &WindowsFileAttributes,
+        attributes: &FileAttributes,
     ) -> DomainResult<()> {
         fs::create_dir_all(target_path).map_err(|e| {
             DomainError::FilesystemError(format!(
@@ -64,7 +85,7 @@ impl FileRestorerPort for WindowsFileRestorer {
         &self,
         target_path: &Path,
         contents: &[u8],
-        attributes: &WindowsFileAttributes,
+        attributes: &FileAttributes,
         modified_at: Option<DateTime<Utc>>,
         conflict_policy: ConflictPolicy,
     ) -> DomainResult<bool> {
@@ -83,11 +104,25 @@ impl FileRestorerPort for WindowsFileRestorer {
                 ConflictPolicy::Overwrite => {
                     // Clear readonly flag if set so overwrite succeeds
                     if let Ok(meta) = fs::metadata(target_path) {
-                        let mut perms = meta.permissions();
-                        if perms.readonly() {
-                            #[allow(clippy::permissions_set_readonly_false)]
-                            perms.set_readonly(false);
-                            let _ = fs::set_permissions(target_path, perms);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let cur_mode = meta.permissions().mode();
+                            if (cur_mode & 0o200) == 0 {
+                                let _ = fs::set_permissions(
+                                    target_path,
+                                    fs::Permissions::from_mode(cur_mode | 0o200),
+                                );
+                            }
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let mut perms = meta.permissions();
+                            if perms.readonly() {
+                                #[allow(clippy::permissions_set_readonly_false)]
+                                perms.set_readonly(false);
+                                let _ = fs::set_permissions(target_path, perms);
+                            }
                         }
                     }
                 }
@@ -167,6 +202,24 @@ impl FileRestorerPort for WindowsFileRestorer {
             }
         }
 
+        #[cfg(unix)]
+        {
+            let _ = is_dir;
+            let normalized_target = link_target.replace('\\', "/");
+            std::os::unix::fs::symlink(&normalized_target, target_path).map_err(|e| {
+                DomainError::FilesystemError(format!(
+                    "Failed to create symlink '{}' -> '{}': {e}",
+                    target_path.display(),
+                    normalized_target
+                ))
+            })?;
+        }
+
+        #[cfg(not(any(windows, unix)))]
+        {
+            let _ = (link_target, is_dir);
+        }
+
         Ok(true)
     }
 
@@ -185,6 +238,30 @@ impl FileRestorerPort for WindowsFileRestorer {
                     .arg("/grant:r")
                     .arg(&grant_arg)
                     .output();
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            if let Ok(meta) = fs::symlink_metadata(target_path)
+                && !meta.file_type().is_symlink()
+            {
+                let mode = if meta.is_dir() { 0o700 } else { 0o600 };
+                fs::set_permissions(target_path, fs::Permissions::from_mode(mode)).map_err(
+                    |e| {
+                        DomainError::FilesystemError(format!(
+                            "Failed to tighten permissions on '{}': {e}",
+                            target_path.display()
+                        ))
+                    },
+                )?;
+            }
+            if let Some(parent) = target_path.parent()
+                && parent.file_name().and_then(|n| n.to_str()) == Some(".ssh")
+                && parent.is_dir()
+            {
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
             }
         }
         Ok(())

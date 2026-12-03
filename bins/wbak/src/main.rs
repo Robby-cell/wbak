@@ -10,8 +10,7 @@ use wbak_domain::{PortablePathTokenizer, default_sensitive_patterns};
 use wbak_filter::{GitignoreFilterFactory, GlobSensitivityClassifier};
 use wbak_storage::{WbakArchiveReader, WbakArchiveWriter};
 use wbak_win::{
-    WindowsEnvironmentRepository, WindowsFileRestorer, WindowsFileScanner,
-    WindowsRegistryRepository,
+    FileRestorer, FileScanner, WindowsEnvironmentRepository, WindowsRegistryRepository,
 };
 
 fn build_application() -> Result<WbakApplication> {
@@ -22,11 +21,8 @@ fn build_application() -> Result<WbakApplication> {
     )?);
 
     let filter_factory = Arc::new(GitignoreFilterFactory);
-    let scanner = Arc::new(WindowsFileScanner::new(
-        tokenizer.clone(),
-        sensitivity_classifier,
-    ));
-    let restorer = Arc::new(WindowsFileRestorer::new());
+    let scanner = Arc::new(FileScanner::new(tokenizer.clone(), sensitivity_classifier));
+    let restorer = Arc::new(FileRestorer::new());
     let registry = Arc::new(WindowsRegistryRepository::new());
     let environment = Arc::new(WindowsEnvironmentRepository::new());
     let crypto = Arc::new(WbakCryptoProvider::new());

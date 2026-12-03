@@ -8,10 +8,12 @@ wbak-domain.workspace = true
 wbak-filter.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-winreg.workspace = true
 globset.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

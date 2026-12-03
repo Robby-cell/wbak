@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 
-use crate::entities::{ConflictPolicy, SensitivityLevel, WindowsFileAttributes};
+use crate::entities::{ConflictPolicy, FileAttributes, SensitivityLevel};
 use crate::error::DomainResult;
 use crate::ports::{FilterDecision, PathFilterPort};
 
@@ -19,7 +19,7 @@ pub struct ScannedEntry {
     pub physical_path: PathBuf,
     pub logical_path: String,
     pub kind: ScannedEntryKind,
-    pub attributes: WindowsFileAttributes,
+    pub attributes: FileAttributes,
     pub sensitivity: SensitivityLevel,
     pub filter_decision: FilterDecision,
     pub modified_at: Option<DateTime<Utc>>,
@@ -45,14 +45,14 @@ pub trait FileRestorerPort: Send + Sync {
     fn restore_directory(
         &self,
         target_path: &Path,
-        attributes: &WindowsFileAttributes,
+        attributes: &FileAttributes,
     ) -> DomainResult<()>;
 
     fn restore_regular_file(
         &self,
         target_path: &Path,
         contents: &[u8],
-        attributes: &WindowsFileAttributes,
+        attributes: &FileAttributes,
         modified_at: Option<DateTime<Utc>>,
         conflict_policy: ConflictPolicy,
     ) -> DomainResult<bool>;

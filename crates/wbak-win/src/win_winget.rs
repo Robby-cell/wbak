@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use std::collections::BTreeMap;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -5,7 +6,9 @@ use std::process::Command;
 
 use chrono::Utc;
 use serde::Deserialize;
+#[cfg(windows)]
 use winreg::RegKey;
+#[cfg(windows)]
 use winreg::enums::*;
 
 use wbak_domain::{
@@ -161,13 +164,36 @@ impl EnvironmentRepositoryPort for WindowsEnvironmentRepository {
     }
 
     fn capture_env_vars(&self) -> DomainResult<EnvVarsSnapshot> {
-        let mut user_vars = BTreeMap::new();
-        let mut system_vars = BTreeMap::new();
+        #[cfg(windows)]
+        {
+            let mut user_vars = BTreeMap::new();
+            let mut system_vars = BTreeMap::new();
 
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        if let Ok(env_key) = hkcu.open_subkey_with_flags("Environment", KEY_READ) {
-            for (name, val) in env_key.enum_values().flatten() {
-                if let Ok(s) = String::from_utf8(val.bytes.to_vec()).or_else(|_| {
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            if let Ok(env_key) = hkcu.open_subkey_with_flags("Environment", KEY_READ) {
+                for (name, val) in env_key.enum_values().flatten() {
+                    if let Ok(s) = String::from_utf8(val.bytes.to_vec()).or_else(|_| {
+                        let u16s: Vec<u16> = val
+                            .bytes
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                            .take_while(|&c| c != 0)
+                            .collect();
+                        Ok::<String, ()>(String::from_utf16_lossy(&u16s))
+                    }) {
+                        user_vars.insert(name, s);
+                    }
+                }
+            }
+
+            let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+            if let Ok(sys_env_key) = hklm.open_subkey_with_flags(
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+                KEY_READ,
+            ) {
+                for (name, val) in sys_env_key.enum_values().flatten() {
                     let u16s: Vec<u16> = val
                         .bytes
                         .as_chunks::<2>()
@@ -176,35 +202,20 @@ impl EnvironmentRepositoryPort for WindowsEnvironmentRepository {
                         .map(|c| u16::from_le_bytes([c[0], c[1]]))
                         .take_while(|&c| c != 0)
                         .collect();
-                    Ok::<String, ()>(String::from_utf16_lossy(&u16s))
-                }) {
-                    user_vars.insert(name, s);
+                    system_vars.insert(name, String::from_utf16_lossy(&u16s));
                 }
             }
-        }
 
-        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-        if let Ok(sys_env_key) = hklm.open_subkey_with_flags(
-            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-            KEY_READ,
-        ) {
-            for (name, val) in sys_env_key.enum_values().flatten() {
-                let u16s: Vec<u16> = val
-                    .bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                    .take_while(|&c| c != 0)
-                    .collect();
-                system_vars.insert(name, String::from_utf16_lossy(&u16s));
-            }
+            Ok(EnvVarsSnapshot {
+                user_vars,
+                system_vars,
+            })
         }
-
-        Ok(EnvVarsSnapshot {
-            user_vars,
-            system_vars,
-        })
+        #[cfg(not(windows))]
+        {
+            // shortcut: persistent env var registry capture is Windows-only (HKCU\Environment); do not dump live Unix process env into plaintext manifests
+            Ok(EnvVarsSnapshot::default())
+        }
     }
 
     fn restore_user_env_vars(
@@ -212,22 +223,30 @@ impl EnvironmentRepositoryPort for WindowsEnvironmentRepository {
         snapshot: &EnvVarsSnapshot,
         dry_run: bool,
     ) -> DomainResult<usize> {
-        if dry_run {
-            return Ok(snapshot.user_vars.len());
-        }
+        #[cfg(windows)]
+        {
+            if dry_run {
+                return Ok(snapshot.user_vars.len());
+            }
 
-        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let (env_key, _) = hkcu.create_subkey("Environment").map_err(|e| {
-            DomainError::EnvironmentError(format!("Failed opening HKCU\\Environment: {e}"))
-        })?;
-
-        for (k, v) in &snapshot.user_vars {
-            env_key.set_value(k, v).map_err(|e| {
-                DomainError::EnvironmentError(format!("Failed setting user env var '{k}': {e}"))
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            let (env_key, _) = hkcu.create_subkey("Environment").map_err(|e| {
+                DomainError::EnvironmentError(format!("Failed opening HKCU\\Environment: {e}"))
             })?;
-        }
 
-        Ok(snapshot.user_vars.len())
+            for (k, v) in &snapshot.user_vars {
+                env_key.set_value(k, v).map_err(|e| {
+                    DomainError::EnvironmentError(format!("Failed setting user env var '{k}': {e}"))
+                })?;
+            }
+
+            Ok(snapshot.user_vars.len())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (snapshot, dry_run);
+            Ok(0)
+        }
     }
 }
 

@@ -1,33 +1,34 @@
-# `wbak` — Windows Backup & Reproducible Environment Tool
+# `wbak` — Cross-Platform Backup & Reproducible Environment Tool
 
-`wbak` is a fast, single-binary Windows backup and environment provisioning tool written in Rust. It works in both **CLI mode** (for quick directory backups, scripting, and enterprise automation) and **native GUI mode** (for interactive selection, live `.wbakignore` testing, Registry browsing, and system drift analysis).
+`wbak` is a fast, single-binary backup and reproducible environment tool written in Rust for **Windows, Linux, and macOS**. It works in both **CLI mode** (for quick directory backups, scripting, and enterprise automation) and **native GUI mode** (for interactive selection, live `.wbakignore` testing, Registry browsing on Windows, and system drift analysis).
 
 It can be used at **any scale**:
-- **Single-Directory Backup**: Back up a single folder (such as `C:\Users\john\Documents` or `.` in your current working directory) with zero configuration files required.
-- **Workstation Reinstall Backup**: Back up multiple user folders, app configs (`%APPDATA%`), `.ssh` keys, and Windows Registry settings into a single deduplicated `.wbak` archive.
-- **Enterprise Reproducible Environments**: Stamp out identical developer or corporate workstations across different Windows machines and usernames using declarative `wbak.toml` profiles, portable path tokens (`${USERPROFILE}`, `${APPDATA}`), Registry snapshots, and `winget` package manifests.
+- **Single-Directory Backup**: Back up a single folder (such as `C:\Users\john\Documents`, `~/Documents`, or `.` in your current working directory) with zero configuration files required.
+- **Workstation Reinstall Backup**: Back up multiple user folders, app configs (`%APPDATA%` / `$XDG_CONFIG_HOME` / `~/Library/Application Support`), `.ssh` keys, and (on Windows) Registry settings into a single deduplicated `.wbak` archive.
+- **Enterprise Reproducible Environments**: Stamp out identical developer or corporate workstations across machines and usernames using declarative `wbak.toml` profiles, portable path tokens (`${USERPROFILE}`, `${APPDATA}`, `${LOCALAPPDATA}` — also accepting `${HOME}`/`~`), and on Windows, Registry snapshots and `winget` package manifests.
 
 ---
 
 ## Key Features
 
-- **Flexible Scope**: Back up a single folder, multiple directories, specific files, Windows Registry keys (`HKCU`, `HKLM`, `HKCR`, `HKU`, `HKCC`), `winget` package lists, or all of them together.
+- **Flexible Scope**: Back up a single folder, multiple directories, specific files and symlinks, plus (on Windows) Registry keys (`HKCU`, `HKLM`, `HKCR`, `HKU`, `HKCC`) and `winget` package lists.
 - **`.wbakignore` with `!` Exemptions**: Uses `.gitignore` syntax to exclude heavy build/cache directories (`/node_modules/`, `/target/`) while allowing `!` negation rules (e.g. `!/target/release/my-tool.exe`) to rescue specific files.
 - **Content-Addressed Deduplication & Zstd Compression**: Splits files into content-addressed chunks hashed with **BLAKE3** and compressed with **Zstandard (`zstd`)**. Identical files or chunks are stored only once.
-- **`.ssh` Keys & Secrets Encrypted by Default**: Automatically detects sensitive files (`.ssh/**`, `.gnupg/**`, `*.pem`, `*.key`, `*.pfx`, `.aws/credentials`, `.kube/config`) and encrypts their chunks with **`ChaCha20-Poly1305` + `Argon2id`** by default—even when the rest of the archive is unencrypted. On restore, `.ssh` private keys automatically receive strict owner-only Windows NTFS ACL permissions (`icacls`) so Windows OpenSSH accepts them immediately.
-- **Safe Registry Restore**: Automatically exports a standard Windows `.reg` rollback file of existing Registry values before applying any Registry changes.
-- **Instant Random-Access Inspection & System Diff**: Reads the archive index from the file footer in milliseconds without decompressing file chunks, and compares archives against the live Windows machine (`wbak diff`).
+- **`.ssh` Keys & Secrets Encrypted by Default**: Automatically detects sensitive files (`.ssh/**`, `.gnupg/**`, `*.pem`, `*.key`, `*.pfx`, `.aws/credentials`, `.kube/config`) and encrypts their chunks with **`ChaCha20-Poly1305` + `Argon2id`** by default—even when the rest of the archive is unencrypted. On restore, `.ssh` private keys automatically receive strict owner-only permissions (`icacls` NTFS ACLs on Windows; `0600` files / `0700` `.ssh` directory on Linux/macOS) so OpenSSH accepts them immediately. POSIX permission modes (`unix_mode`) are also preserved across Unix backup/restore.
+- **Safe Registry Restore (Windows)**: Automatically exports a standard Windows `.reg` rollback file of existing Registry values before applying any Registry changes (no-op on Linux/macOS, while archived Registry trees remain inspectable).
+- **Instant Random-Access Inspection & System Diff**: Reads the archive index from the file footer in milliseconds without decompressing file chunks, and compares archives against the live machine (`wbak diff`).
 
 ---
 
 ## Building
 
-```powershell
+```bash
 cargo build --release
 ```
 
-The standalone executable is produced at `target\release\wbak.exe`.
-There is also a GUI, at `target\release\wbak-gui.exe`.
+The standalone CLI executable is produced at `target/release/wbak` (`target\release\wbak.exe` on Windows).
+The native GUI executable is produced at `target/release/wbak-gui` (`target\release\wbak-gui.exe` on Windows).
+(In-memory video playback uses Windows Media Foundation on Windows; image viewing, text/hex inspection, and Rodio audio playback work cross-platform.)
 
 ---
 

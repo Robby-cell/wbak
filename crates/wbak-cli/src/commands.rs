@@ -9,7 +9,7 @@ use wbak_domain::ConflictPolicy;
     name = "wbak",
     bin_name = "wbak",
     version,
-    about = "Windows Backup & Enterprise Reproducible Environment Tool (CLI)"
+    about = "Cross-Platform Backup & Enterprise Reproducible Environment Tool (CLI)"
 )]
 pub struct Cli {
     #[command(subcommand)]

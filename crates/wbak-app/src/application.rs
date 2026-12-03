@@ -7,11 +7,11 @@ use chrono::{DateTime, Utc};
 use wbak_domain::{
     ArchiveBuildInput, ArchiveManifest, ArchiveReaderPort, ArchiveWriterPort, ChunkId,
     CryptoProviderPort, DiffCalculator, DomainError, DomainResult, EnvironmentRepositoryPort,
-    FileNode, FileNodeKind, FileRestorerPort, FileScannerPort, IncrementalStats, LiveFileProbe,
-    PathFilterFactoryPort, PortablePathTokenizer, ProgressEvent, ProgressPhase, ProgressSinkPort,
-    RegistryBackupConfig, RegistryBrowseItem, RegistryHive, RegistryRepositoryPort, ScannedEntry,
-    ScannedEntryKind, SecretPromptPort, SensitivityLevel, SystemDriftReport, WindowsFileAttributes,
-    classify_builtin_sensitivity, is_ssh_path,
+    FileAttributes, FileNode, FileNodeKind, FileRestorerPort, FileScannerPort, IncrementalStats,
+    LiveFileProbe, PathFilterFactoryPort, PortablePathTokenizer, ProgressEvent, ProgressPhase,
+    ProgressSinkPort, RegistryBackupConfig, RegistryBrowseItem, RegistryHive,
+    RegistryRepositoryPort, ScannedEntry, ScannedEntryKind, SecretPromptPort, SensitivityLevel,
+    SystemDriftReport, classify_builtin_sensitivity, is_ssh_path,
 };
 
 use crate::dto::{CreateBackupRequest, RestoreBackupRequest, RestoreSummary};
@@ -928,7 +928,9 @@ impl WbakApplication {
                 ));
                 self.registry
                     .create_rollback_reg_file(&manifest.registry, &rollback_path)?;
-                summary.rollback_reg_file = Some(rollback_path);
+                if rollback_path.exists() {
+                    summary.rollback_reg_file = Some(rollback_path);
+                }
                 summary.registry_values_restored =
                     self.registry.restore_tree(&manifest.registry)?;
             } else {
@@ -1077,7 +1079,7 @@ fn ensure_directory_nodes(dir_path: &str, file_map: &mut BTreeMap<String, FileNo
                 original_path: accumulated.clone(),
                 kind: FileNodeKind::Directory,
                 sensitivity: classify_builtin_sensitivity(&accumulated),
-                attributes: WindowsFileAttributes::default(),
+                attributes: FileAttributes::default(),
                 modified_at: Some(Utc::now()),
                 created_at: Some(Utc::now()),
             });
@@ -1151,6 +1153,14 @@ fn collect_injected_path(
         let size = bytes.len() as u64;
         new_memory_files.insert(logical_path.clone(), Arc::from(bytes));
 
+        #[cfg(unix)]
+        let unix_mode = {
+            use std::os::unix::fs::PermissionsExt;
+            Some(meta.permissions().mode() & 0o7777)
+        };
+        #[cfg(not(unix))]
+        let unix_mode = None;
+
         file_map.insert(
             logical_path.clone(),
             FileNode {
@@ -1162,12 +1172,13 @@ fn collect_injected_path(
                     content_hash: ChunkId(String::new()),
                 },
                 sensitivity,
-                attributes: WindowsFileAttributes {
+                attributes: FileAttributes {
                     readonly: meta.permissions().readonly(),
                     hidden: false,
                     system: false,
                     archive: true,
-                    ..Default::default()
+                    raw_attributes: 0,
+                    unix_mode,
                 },
                 modified_at,
                 created_at,
@@ -1180,7 +1191,7 @@ fn collect_injected_path(
 
 #[cfg(test)]
 mod tests {
-    use wbak_domain::{ChunkId, FileNode, FileNodeKind, SensitivityLevel, WindowsFileAttributes};
+    use wbak_domain::{ChunkId, FileAttributes, FileNode, FileNodeKind, SensitivityLevel};
 
     use super::*;
 
@@ -1198,7 +1209,7 @@ mod tests {
                 }
             },
             sensitivity: SensitivityLevel::Public,
-            attributes: WindowsFileAttributes::default(),
+            attributes: FileAttributes::default(),
             modified_at: None,
             created_at: None,
         }

@@ -11,7 +11,7 @@ use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 use super::{
     AudioPlayerBackend, AudioSession, AudioStatus, DecodedImageAsset, DecodedImageFrame,
-    DecodedVideoFrame, ImageDecoderBackend, VideoDecoderBackend, VideoSession, VideoStatus,
+    ImageDecoderBackend, VideoDecoderBackend, VideoSession,
 };
 
 pub struct StandardImageBackend;
@@ -1073,6 +1073,7 @@ mod win_mf {
 mod tests {
     use std::sync::Arc;
 
+    #[cfg(target_os = "windows")]
     use windows::Win32::Media::MediaFoundation::{
         IMFAttributes, IMFByteStream, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter,
         MF_BYTESTREAM_CONTENT_TYPE, MF_BYTESTREAM_ORIGIN_NAME, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
@@ -1083,15 +1084,47 @@ mod tests {
         MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_RGB32,
         MFVideoInterlace_Progressive,
     };
+    #[cfg(target_os = "windows")]
     use windows::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, IStream, STATFLAG_NONAME,
         STREAM_SEEK_SET,
     };
+    #[cfg(target_os = "windows")]
     use windows::Win32::UI::Shell::SHCreateMemStream;
+    #[cfg(target_os = "windows")]
     use windows::core::{HSTRING, Interface};
 
+    #[cfg(target_os = "windows")]
     use super::{AudioPlayerBackend, PlatformVideoBackend, RodioAudioBackend, VideoDecoderBackend};
+    use super::{ImageDecoderBackend, StandardImageBackend};
 
+    #[test]
+    fn test_cross_platform_wav_and_image_decode_in_memory() {
+        let wav = make_test_wav();
+        let track = super::decode_audio_track_in_memory(Arc::from(wav), "test.wav")
+            .expect("Expected WAV audio decode in memory to succeed");
+        assert_eq!(track.channels, 1);
+        assert_eq!(track.sample_rate, 8000);
+        assert_eq!(track.samples.len(), 800);
+
+        // Minimal valid 1x1 RGB PNG
+        let mut png_bytes = Vec::new();
+        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([10, 20, 30, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let decoded = StandardImageBackend
+            .decode(&png_bytes, "pixel.png")
+            .unwrap();
+        assert_eq!(decoded.frames.len(), 1);
+        assert_eq!(decoded.frames[0].width, 1);
+        assert_eq!(decoded.frames[0].height, 1);
+    }
+
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_sta_thread_audio_and_video() {
         unsafe {
@@ -1175,6 +1208,7 @@ mod tests {
         buf
     }
 
+    #[cfg(target_os = "windows")]
     fn make_test_mp4() -> Vec<u8> {
         std::thread::spawn(|| unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

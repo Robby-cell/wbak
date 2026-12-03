@@ -114,7 +114,7 @@ impl ContentViewerPanel {
         if self.current_dir.is_empty()
             && let Some(common) = compute_common_parent_prefix(&manifest.files)
         {
-            self.current_dir = common;
+            self.current_dir = common.trim_matches('/').to_string();
         }
         if manifest.full_archive_encrypted || manifest.has_encrypted_secrets {
             self.encrypt_dropped_files = true;
@@ -141,7 +141,11 @@ impl ContentViewerPanel {
     }
 
     pub fn select_and_view(&mut self, logical_path: String) -> Option<ViewerAction> {
-        if let Some(parent) = logical_path.rsplit_once('/').map(|(p, _)| p.to_string()) {
+        if let Some(parent) = logical_path
+            .trim_matches('/')
+            .rsplit_once('/')
+            .map(|(p, _)| p.to_string())
+        {
             self.current_dir = parent;
         }
         self.selected_file = Some(logical_path.clone());
@@ -545,7 +549,7 @@ impl ContentViewerPanel {
         let mut direct_files: Vec<&FileNode> = Vec::new();
 
         for node in &manifest.files {
-            let norm = node.logical_path.trim_end_matches('/');
+            let norm = node.logical_path.trim_matches('/');
             if !filter_lower.is_empty() {
                 if matches!(node.kind, FileNodeKind::RegularFile { .. })
                     && norm.to_ascii_lowercase().contains(&filter_lower)

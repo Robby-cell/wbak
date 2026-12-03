@@ -445,9 +445,8 @@ impl ArchiveWriterPort for WbakArchiveWriter {
         let manifest = ArchiveManifest {
             format_version: FORMAT_VERSION,
             created_at: Utc::now(),
-            source_hostname: std::env::var("COMPUTERNAME")
-                .unwrap_or_else(|_| "windows-host".to_string()),
-            source_username: std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string()),
+            source_hostname: detect_hostname(),
+            source_username: detect_username(),
             profile: input.profile,
             full_archive_encrypted: input.encrypt_full_archive,
             has_encrypted_secrets: has_encrypted_secrets || prev_had_encrypted_secrets,
@@ -796,6 +795,45 @@ impl ArchiveWriterPort for WbakArchiveWriter {
 
         Ok(manifest)
     }
+}
+
+fn detect_hostname() -> String {
+    for var in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    if let Ok(etc_hostname) = std::fs::read_to_string("/etc/hostname") {
+        let trimmed = etc_hostname.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Ok(output) = std::process::Command::new("hostname").output()
+        && output.status.success()
+    {
+        let s = String::from_utf8_lossy(&output.stdout);
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    "unknown-host".to_string()
+}
+
+fn detect_username() -> String {
+    for var in ["USERNAME", "USER", "LOGNAME"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    "user".to_string()
 }
 
 fn read_full_chunk<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {

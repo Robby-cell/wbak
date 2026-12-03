@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tempfile::tempdir;
+#[cfg(windows)]
 use winreg::RegKey;
+#[cfg(windows)]
 use winreg::enums::*;
 
 use wbak_app::{CreateBackupRequest, RestoreBackupRequest, WbakApplication};
@@ -15,8 +17,7 @@ use wbak_domain::{
 use wbak_filter::{GitignoreFilterFactory, GlobSensitivityClassifier};
 use wbak_storage::{WbakArchiveReader, WbakArchiveWriter};
 use wbak_win::{
-    WindowsEnvironmentRepository, WindowsFileRestorer, WindowsFileScanner,
-    WindowsRegistryRepository,
+    FileRestorer, FileScanner, WindowsEnvironmentRepository, WindowsRegistryRepository,
 };
 
 #[test]
@@ -42,16 +43,36 @@ fn end_to_end_backup_ignore_bang_exemption_ssh_encryption_diff_and_restore() {
     std::fs::write(node_modules_dir.join("index.js"), b"module.exports = {};").unwrap();
     std::fs::write(target_debug_dir.join("app.exe"), b"debug-binary").unwrap();
     std::fs::write(target_release_dir.join("keep-tool.exe"), b"release-kept").unwrap();
-
-    // 2. Populate a temporary test Registry key under HKCU
-    let reg_subkey = r"Software\wbak_e2e_integration_test";
-    let reg_full_key = format!(r"HKCU\{reg_subkey}");
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let (test_reg, _) = hkcu.create_subkey(reg_subkey).unwrap();
-    test_reg
-        .set_value("EnvironmentProfile", &"enterprise-prod")
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            target_release_dir.join("keep-tool.exe"),
+            std::fs::Permissions::from_mode(0o755),
+        )
         .unwrap();
-    test_reg.set_value("BuildThreads", &8u32).unwrap();
+        std::os::unix::fs::symlink("src/main.rs", proj_dir.join("main_link.rs")).unwrap();
+    }
+
+    // 2. Populate a temporary test Registry key under HKCU (Windows only)
+    #[cfg(windows)]
+    let (reg_subkey, hkcu, test_reg, reg_config) = {
+        let reg_subkey = r"Software\wbak_e2e_integration_test";
+        let reg_full_key = format!(r"HKCU\{reg_subkey}");
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (test_reg, _) = hkcu.create_subkey(reg_subkey).unwrap();
+        test_reg
+            .set_value("EnvironmentProfile", &"enterprise-prod")
+            .unwrap();
+        test_reg.set_value("BuildThreads", &8u32).unwrap();
+        let reg_config = RegistryBackupConfig {
+            include_keys: vec![reg_full_key],
+            exclude_patterns: vec![],
+        };
+        (reg_subkey, hkcu, test_reg, reg_config)
+    };
+    #[cfg(not(windows))]
+    let reg_config = RegistryBackupConfig::default();
 
     // 3. Configure application with custom USERPROFILE mapping
     let mut env_map = BTreeMap::new();
@@ -66,11 +87,8 @@ fn end_to_end_backup_ignore_bang_exemption_ssh_encryption_diff_and_restore() {
 
     let app = WbakApplication::new(
         Arc::new(GitignoreFilterFactory),
-        Arc::new(WindowsFileScanner::new(
-            tokenizer.clone(),
-            sensitivity_classifier,
-        )),
-        Arc::new(WindowsFileRestorer::new()),
+        Arc::new(FileScanner::new(tokenizer.clone(), sensitivity_classifier)),
+        Arc::new(FileRestorer::new()),
         Arc::new(WindowsRegistryRepository::new()),
         Arc::new(WindowsEnvironmentRepository::new()),
         Arc::new(WbakArchiveWriter::new(crypto.clone())),
@@ -103,10 +121,7 @@ fn end_to_end_backup_ignore_bang_exemption_ssh_encryption_diff_and_restore() {
             ],
             respect_local_ignore_files: true,
         },
-        registry: RegistryBackupConfig {
-            include_keys: vec![reg_full_key.clone()],
-            exclude_patterns: vec![],
-        },
+        registry: reg_config,
         environment: EnvironmentBackupConfig {
             capture_winget: false,
             capture_env_vars: false,
@@ -176,20 +191,26 @@ fn end_to_end_backup_ignore_bang_exemption_ssh_encryption_diff_and_restore() {
         .unwrap();
     assert_eq!(ssh_node.sensitivity, SensitivityLevel::Secret);
 
-    // 6. Simulate system drift: delete `keep-tool.exe` and change the Registry value
+    // 6. Simulate system drift: delete `keep-tool.exe` (and symlink on Unix / Registry on Windows)
     std::fs::remove_file(target_release_dir.join("keep-tool.exe")).unwrap();
+    #[cfg(unix)]
+    std::fs::remove_file(proj_dir.join("main_link.rs")).unwrap();
+    #[cfg(windows)]
     test_reg
         .set_value("EnvironmentProfile", &"drifted-value")
         .unwrap();
 
     let drift = app.diff_system(&archive_path, None).unwrap();
     assert_eq!(drift.changed_files_count(), 1);
+    #[cfg(windows)]
     assert_eq!(drift.changed_registry_count(), 1);
+    #[cfg(not(windows))]
+    assert_eq!(drift.changed_registry_count(), 0);
     assert!(drift.files.iter().any(|f| {
         f.logical_path.ends_with("keep-tool.exe") && f.status == DriftStatus::MissingOnSystem
     }));
 
-    // 7. Restore the archive and verify both the missing file and the registry value are restored!
+    // 7. Restore the archive and verify both the missing file and the registry/Unix metadata are restored!
     let summary = app
         .restore_backup(
             RestoreBackupRequest {
@@ -197,7 +218,7 @@ fn end_to_end_backup_ignore_bang_exemption_ssh_encryption_diff_and_restore() {
                 passphrase: Some("enterprise-pass-999".to_string()),
                 target_dir_override: None,
                 restore_files: true,
-                restore_registry: true,
+                restore_registry: cfg!(windows),
                 restore_winget: false,
                 restore_env_vars: false,
                 dry_run: false,
@@ -211,15 +232,49 @@ fn end_to_end_backup_ignore_bang_exemption_ssh_encryption_diff_and_restore() {
 
     assert!(summary.files_restored >= 3);
     assert!(summary.secret_acls_hardened >= 1);
+    #[cfg(windows)]
     assert!(summary.rollback_reg_file.as_ref().unwrap().exists());
+    #[cfg(not(windows))]
+    assert!(summary.rollback_reg_file.is_none());
 
-    // Verify `keep-tool.exe` is back on disk and Registry value is restored to `enterprise-prod`
+    // Verify `keep-tool.exe` is back on disk and Registry value (Windows) or Unix mode/symlink (Unix) is restored
     assert_eq!(
         std::fs::read(target_release_dir.join("keep-tool.exe")).unwrap(),
         b"release-kept"
     );
-    let restored_reg_val: String = test_reg.get_value("EnvironmentProfile").unwrap();
-    assert_eq!(restored_reg_val, "enterprise-prod");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let restored_exec_mode = std::fs::metadata(target_release_dir.join("keep-tool.exe"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(restored_exec_mode, 0o755);
+
+        let restored_ssh_mode = std::fs::metadata(ssh_dir.join("id_ed25519"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(restored_ssh_mode, 0o600);
+
+        let restored_ssh_dir_mode =
+            std::fs::metadata(&ssh_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(restored_ssh_dir_mode, 0o700);
+
+        let link_meta = std::fs::symlink_metadata(proj_dir.join("main_link.rs")).unwrap();
+        assert!(link_meta.file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_link(proj_dir.join("main_link.rs")).unwrap(),
+            std::path::Path::new("src/main.rs")
+        );
+    }
+    #[cfg(windows)]
+    {
+        let restored_reg_val: String = test_reg.get_value("EnvironmentProfile").unwrap();
+        assert_eq!(restored_reg_val, "enterprise-prod");
+    }
 
     // 8. Incremental update + deletion + compaction:
     // Delete `keep-tool.exe` and modify `src/main.rs`, then run incremental backup on the existing archive.
@@ -442,6 +497,7 @@ fn end_to_end_backup_ignore_bang_exemption_ssh_encryption_diff_and_restore() {
     )
     .unwrap();
 
-    // Clean up test registry key
+    // Clean up test registry key on Windows
+    #[cfg(windows)]
     let _ = hkcu.delete_subkey_all(reg_subkey);
 }

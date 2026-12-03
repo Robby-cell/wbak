@@ -120,6 +120,7 @@ impl WbakGuiApp {
         let profile = wbak_domain::ProfileConfig::default();
         let ignore_patterns_text = profile.files.ignore_patterns.join("\n");
 
+        #[allow(unused_mut)]
         let mut gui = Self {
             app,
             active_tab: ActiveTab::BackupComposer,
@@ -162,6 +163,7 @@ impl WbakGuiApp {
             progress_ratio: None,
             last_error: None,
         };
+        #[cfg(windows)]
         gui.refresh_registry_browser();
         gui
     }
@@ -714,7 +716,7 @@ impl WbakGuiApp {
             });
 
         ui.separator();
-        ui.label(RichText::new("Quick-Add Common Windows & Developer Paths:").strong());
+        ui.label(RichText::new("Quick-Add Common Developer & User Paths:").strong());
         ui.horizontal_wrapped(|ui| {
             for (label, token_path) in [
                 ("🔒 .ssh Keys", "${USERPROFILE}/.ssh"),
@@ -1041,6 +1043,10 @@ impl WbakGuiApp {
 
             // Right column: Interactive Live Windows Registry Browser
             cols[1].label(RichText::new("Live Windows Registry Explorer:").strong());
+            #[cfg(not(windows))]
+            cols[1].weak(
+                "Live Registry browsing and capture require Windows. Archived Registry snapshots remain inspectable in Restore & System Diff.",
+            );
             let mut should_refresh = false;
             cols[1].horizontal(|ui| {
                 for hive in [

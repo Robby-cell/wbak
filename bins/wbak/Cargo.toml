@@ -20,4 +20,6 @@ wbak-win.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
 winreg.workspace = true

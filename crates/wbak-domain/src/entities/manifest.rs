@@ -48,15 +48,18 @@ pub struct ChunkDescriptor {
     pub nonce: Option<[u8; 12]>,
 }
 
-/// Windows file attribute flags preserved across backup and restore.
+/// File attribute flags preserved across backup and restore.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WindowsFileAttributes {
+pub struct FileAttributes {
     pub readonly: bool,
     pub hidden: bool,
     pub system: bool,
     pub archive: bool,
     /// Raw Win32 `dwFileAttributes` bitmask.
     pub raw_attributes: u32,
+    /// Optional POSIX permission bits (`st_mode & 0o7777`) on Unix platforms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix_mode: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,7 +87,7 @@ pub struct FileNode {
     pub original_path: String,
     pub kind: FileNodeKind,
     pub sensitivity: SensitivityLevel,
-    pub attributes: WindowsFileAttributes,
+    pub attributes: FileAttributes,
     pub modified_at: Option<DateTime<Utc>>,
     pub created_at: Option<DateTime<Utc>>,
 }

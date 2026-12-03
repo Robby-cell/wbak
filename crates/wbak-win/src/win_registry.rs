@@ -1,16 +1,25 @@
+#[cfg(windows)]
 use std::collections::BTreeMap;
+#[cfg(windows)]
 use std::fs::File;
+#[cfg(windows)]
 use std::io::Write;
 use std::path::Path;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+#[cfg(windows)]
 use winreg::enums::*;
+#[cfg(windows)]
 use winreg::{RegKey, RegValue};
 
+#[cfg(windows)]
+use wbak_domain::RegistryKeyNode;
 use wbak_domain::{
     DomainError, DomainResult, RegistryBackupConfig, RegistryBrowseItem, RegistryHive,
-    RegistryKeyNode, RegistryRepositoryPort, RegistryTree, RegistryValueData, RegistryValueEntry,
+    RegistryRepositoryPort, RegistryTree,
 };
+#[cfg(any(windows, test))]
+use wbak_domain::{RegistryValueData, RegistryValueEntry};
 
 #[derive(Debug, Default, Clone)]
 pub struct WindowsRegistryRepository;
@@ -20,6 +29,7 @@ impl WindowsRegistryRepository {
         Self
     }
 
+    #[cfg(windows)]
     fn open_hive(hive: RegistryHive) -> RegKey {
         match hive {
             RegistryHive::HKCU => RegKey::predef(HKEY_CURRENT_USER),
@@ -49,6 +59,7 @@ impl WindowsRegistryRepository {
         })
     }
 
+    #[cfg(windows)]
     fn export_recursive(
         hive: RegistryHive,
         subkey_path: &str,
@@ -108,6 +119,7 @@ impl WindowsRegistryRepository {
     }
 }
 
+#[cfg(windows)]
 impl RegistryRepositoryPort for WindowsRegistryRepository {
     fn export_keys(&self, config: &RegistryBackupConfig) -> DomainResult<RegistryTree> {
         let exclude_set = Self::compile_exclude_set(&config.exclude_patterns)?;
@@ -262,6 +274,46 @@ impl RegistryRepositoryPort for WindowsRegistryRepository {
     }
 }
 
+#[cfg(not(windows))]
+impl RegistryRepositoryPort for WindowsRegistryRepository {
+    fn export_keys(&self, config: &RegistryBackupConfig) -> DomainResult<RegistryTree> {
+        let _exclude_set = Self::compile_exclude_set(&config.exclude_patterns)?;
+        for raw_key in &config.include_keys {
+            if RegistryHive::parse_key_path(raw_key).is_none() {
+                return Err(DomainError::RegistryError(format!(
+                    "Unrecognized registry hive in key path '{raw_key}'"
+                )));
+            }
+        }
+        // shortcut: live Windows Registry export/restore is no-op on non-Windows; archived registry trees remain inspectable
+        Ok(RegistryTree::default())
+    }
+
+    fn create_rollback_reg_file(
+        &self,
+        tree_to_restore: &RegistryTree,
+        rollback_file_path: &Path,
+    ) -> DomainResult<()> {
+        let _ = (tree_to_restore, rollback_file_path);
+        Ok(())
+    }
+
+    fn restore_tree(&self, tree: &RegistryTree) -> DomainResult<usize> {
+        let _ = tree;
+        Ok(0)
+    }
+
+    fn list_subkeys(
+        &self,
+        hive: RegistryHive,
+        parent_subkey: &str,
+    ) -> DomainResult<Vec<RegistryBrowseItem>> {
+        let _ = (hive, parent_subkey);
+        Ok(Vec::new())
+    }
+}
+
+#[cfg(windows)]
 fn parse_reg_value(raw: &RegValue) -> Option<RegistryValueData> {
     match raw.vtype {
         REG_SZ => Some(RegistryValueData::Sz(decode_utf16_reg_str(&raw.bytes))),
@@ -295,6 +347,7 @@ fn parse_reg_value(raw: &RegValue) -> Option<RegistryValueData> {
     }
 }
 
+#[cfg(windows)]
 fn decode_utf16_reg_str(bytes: &[u8]) -> String {
     let mut u16_slice: Vec<u16> = bytes
         .as_chunks::<2>()
@@ -308,6 +361,7 @@ fn decode_utf16_reg_str(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&u16_slice)
 }
 
+#[cfg(windows)]
 fn decode_utf16_multi_str(bytes: &[u8]) -> Vec<String> {
     let u16_slice: Vec<u16> = bytes
         .as_chunks::<2>()
@@ -322,6 +376,7 @@ fn decode_utf16_multi_str(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
+#[cfg(any(windows, test))]
 fn encode_utf16_null_terminated(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity((s.len() + 1) * 2);
     for code_unit in s.encode_utf16() {
@@ -331,6 +386,17 @@ fn encode_utf16_null_terminated(s: &str) -> Vec<u8> {
     out
 }
 
+#[cfg(any(windows, test))]
+fn encode_utf16_multi_sz(list: &[String]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for item in list {
+        bytes.extend_from_slice(&encode_utf16_null_terminated(item));
+    }
+    bytes.extend_from_slice(&0u16.to_le_bytes());
+    bytes
+}
+
+#[cfg(windows)]
 fn to_winreg_value(data: &RegistryValueData) -> RegValue<'static> {
     match data {
         RegistryValueData::Sz(s) => RegValue {
@@ -341,17 +407,10 @@ fn to_winreg_value(data: &RegistryValueData) -> RegValue<'static> {
             bytes: encode_utf16_null_terminated(s).into(),
             vtype: REG_EXPAND_SZ,
         },
-        RegistryValueData::MultiSz(list) => {
-            let mut bytes = Vec::new();
-            for item in list {
-                bytes.extend_from_slice(&encode_utf16_null_terminated(item));
-            }
-            bytes.extend_from_slice(&0u16.to_le_bytes());
-            RegValue {
-                bytes: bytes.into(),
-                vtype: REG_MULTI_SZ,
-            }
-        }
+        RegistryValueData::MultiSz(list) => RegValue {
+            bytes: encode_utf16_multi_sz(list).into(),
+            vtype: REG_MULTI_SZ,
+        },
         RegistryValueData::Dword(v) => RegValue {
             bytes: v.to_le_bytes().to_vec().into(),
             vtype: REG_DWORD,
@@ -371,6 +430,7 @@ fn to_winreg_value(data: &RegistryValueData) -> RegValue<'static> {
     }
 }
 
+#[cfg(any(windows, test))]
 fn format_reg_file_value(val: &RegistryValueEntry) -> String {
     let lhs = if val.name.is_empty() {
         "@".to_string()
@@ -400,9 +460,8 @@ fn format_reg_file_value(val: &RegistryValueEntry) -> String {
             format!("hex(2):{}", hex_list.join(","))
         }
         RegistryValueData::MultiSz(list) => {
-            let raw = to_winreg_value(&RegistryValueData::MultiSz(list.clone()));
-            let hex_list: Vec<String> =
-                raw.bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            let bytes = encode_utf16_multi_sz(list);
+            let hex_list: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
             format!("hex(7):{}", hex_list.join(","))
         }
         RegistryValueData::None => "hex(0):".to_string(),
@@ -413,10 +472,46 @@ fn format_reg_file_value(val: &RegistryValueEntry) -> String {
 
 #[cfg(test)]
 mod tests {
-    use tempfile::tempdir;
-
     use super::*;
 
+    #[test]
+    fn formats_reg_values_and_validates_hive_cross_platform() {
+        let sz = RegistryValueEntry {
+            name: "Channel".to_string(),
+            data: RegistryValueData::Sz("stable".to_string()),
+        };
+        assert_eq!(format_reg_file_value(&sz), "\"Channel\"=\"stable\"");
+
+        let dword = RegistryValueEntry {
+            name: "Workers".to_string(),
+            data: RegistryValueData::Dword(16),
+        };
+        assert_eq!(format_reg_file_value(&dword), "\"Workers\"=dword:00000010");
+
+        let multi = RegistryValueEntry {
+            name: "Paths".to_string(),
+            data: RegistryValueData::MultiSz(vec!["a".to_string()]),
+        };
+        assert_eq!(
+            format_reg_file_value(&multi),
+            "\"Paths\"=hex(7):61,00,00,00,00,00"
+        );
+
+        let repo = WindowsRegistryRepository::new();
+        let bad = repo.export_keys(&RegistryBackupConfig {
+            include_keys: vec!["BOGUS\\Key".to_string()],
+            exclude_patterns: vec![],
+        });
+        assert!(bad.is_err());
+
+        let valid = repo.export_keys(&RegistryBackupConfig {
+            include_keys: vec!["HKCU\\Environment".to_string()],
+            exclude_patterns: vec!["*\\Temp*".to_string()],
+        });
+        assert!(valid.is_ok());
+    }
+
+    #[cfg(windows)]
     #[test]
     fn registry_roundtrip_and_rollback_file_under_hkcu_test_key() {
         let repo = WindowsRegistryRepository::new();
@@ -470,7 +565,7 @@ mod tests {
         );
 
         // 3. Generate a `.reg` rollback file and verify its syntax
-        let dir = tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let reg_file = dir.path().join("rollback.reg");
         repo.create_rollback_reg_file(&tree, &reg_file).unwrap();
         let reg_text = std::fs::read_to_string(&reg_file).unwrap();

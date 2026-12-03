@@ -20,6 +20,7 @@
 *.log
 **/Thumbs.db
 **/desktop.ini
+**/.DS_Store
 
 # 4. Exemptions ('!' rescues specific files or directories from being ignored)
 !/target/release/custom-enterprise-tool.exe

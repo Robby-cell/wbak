@@ -11,7 +11,7 @@ pub use app::*;
 pub fn launch_gui(app: WbakApplication) -> Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("wbak — Windows Backup & Reproducible Environment Tool")
+            .with_title("wbak — Backup & Reproducible Environment Tool")
             .with_inner_size([1080.0, 720.0])
             .with_min_inner_size([800.0, 540.0])
             .with_drag_and_drop(true),

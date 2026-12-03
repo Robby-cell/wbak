@@ -52,6 +52,7 @@ impl ProfileService {
 *.log
 **/Thumbs.db
 **/desktop.ini
+**/.DS_Store
 
 # Example Exemptions ('!' overrides previous ignore rules)
 #!/target/release/important-tool.exe
