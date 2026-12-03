@@ -76,6 +76,7 @@ pub struct ContentViewerPanel {
     override_mode: InspectorOverrideMode,
     loaded_asset: Option<LoadedViewerAsset>,
     video_fullscreen: bool,
+    video_seek_repaint_until: Option<Instant>,
 
     // Text viewer options
     text_search_query: String,
@@ -102,6 +103,7 @@ impl ContentViewerPanel {
             override_mode: InspectorOverrideMode::Auto,
             loaded_asset: None,
             video_fullscreen: false,
+            video_seek_repaint_until: None,
             text_search_query: String::new(),
             text_show_line_numbers: true,
             text_word_wrap: false,
@@ -126,6 +128,7 @@ impl ContentViewerPanel {
         self.loaded_asset = None;
         self.active_asset_path = None;
         self.video_fullscreen = false;
+        self.video_seek_repaint_until = None;
     }
 
     pub fn total_cached_bytes(&self) -> usize {
@@ -153,6 +156,7 @@ impl ContentViewerPanel {
         self.loaded_asset = None;
         self.override_mode = InspectorOverrideMode::Auto;
         self.video_fullscreen = false;
+        self.video_seek_repaint_until = None;
 
         if self.memory_cache.contains_key(&logical_path) {
             None
@@ -182,6 +186,7 @@ impl ContentViewerPanel {
         self.loaded_asset = None;
         self.override_mode = InspectorOverrideMode::Auto;
         self.video_fullscreen = false;
+        self.video_seek_repaint_until = None;
     }
 
     pub fn prune_removed_paths(&mut self, removed_targets: &[String]) {
@@ -1027,6 +1032,7 @@ impl ContentViewerPanel {
                         &mut self.fit_to_window,
                         &mut self.zoom_factor,
                         &mut self.video_fullscreen,
+                        &mut self.video_seek_repaint_until,
                     );
                 }
                 LoadedViewerAsset::UnsupportedMedia { error } => {
@@ -1157,6 +1163,7 @@ impl ContentViewerPanel {
                         &mut self.fit_to_window,
                         &mut self.zoom_factor,
                         &mut self.video_fullscreen,
+                        &mut self.video_seek_repaint_until,
                     );
                 }
                 LoadedViewerAsset::UnsupportedMedia { error } => {
@@ -1292,8 +1299,11 @@ fn render_video_player_ui(
     fit_to_window: &mut bool,
     zoom_factor: &mut f32,
     video_fullscreen: &mut bool,
+    video_seek_repaint_until: &mut Option<Instant>,
 ) {
+    let mut frame_arrived = false;
     if let Some(frame) = session.poll_frame() {
+        frame_arrived = true;
         let img = ColorImage::from_rgba_unmultiplied(
             [frame.width as usize, frame.height as usize],
             &frame.rgba,
@@ -1312,7 +1322,16 @@ fn render_video_player_ui(
 
     let status = session.status();
     if status.is_playing {
+        *video_seek_repaint_until = None;
         ctx.request_repaint_after(Duration::from_millis(16));
+    } else if frame_arrived {
+        *video_seek_repaint_until = None;
+    } else if let Some(until) = *video_seek_repaint_until {
+        if Instant::now() < until {
+            ctx.request_repaint_after(Duration::from_millis(20));
+        } else {
+            *video_seek_repaint_until = None;
+        }
     }
 
     let canvas_size = Vec2::new(ui.available_width(), canvas_height);
@@ -1388,22 +1407,27 @@ fn render_video_player_ui(
         }
         if ui.button("⏮ Restart").clicked() {
             session.restart();
+            *video_seek_repaint_until = Some(Instant::now() + Duration::from_millis(350));
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         if ui.button("⏪ -10s").clicked() {
             session.seek_ms(status.position_ms.saturating_sub(10_000));
+            *video_seek_repaint_until = Some(Instant::now() + Duration::from_millis(350));
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         if ui.button("⏪ -5s").clicked() {
             session.seek_ms(status.position_ms.saturating_sub(5_000));
+            *video_seek_repaint_until = Some(Instant::now() + Duration::from_millis(350));
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         if ui.button("⏩ +5s").clicked() {
             session.seek_ms(status.position_ms.saturating_add(5_000));
+            *video_seek_repaint_until = Some(Instant::now() + Duration::from_millis(350));
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         if ui.button("⏩ +10s").clicked() {
             session.seek_ms(status.position_ms.saturating_add(10_000));
+            *video_seek_repaint_until = Some(Instant::now() + Duration::from_millis(350));
             ctx.request_repaint_after(Duration::from_millis(16));
         }
 
@@ -1458,6 +1482,7 @@ fn render_video_player_ui(
             .trailing_fill(true);
         if ui.add_sized([slider_w, 20.0], slider).changed() {
             session.seek_ms((vid_seek_secs * 1000.0) as u64);
+            *video_seek_repaint_until = Some(Instant::now() + Duration::from_millis(350));
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         ui.monospace(&dur_str);

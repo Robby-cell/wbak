@@ -46,10 +46,15 @@ pub fn classify_media_kind(logical_path: &str, bytes: &[u8]) -> MediaKind {
         "gif" => {
             return MediaKind::Image;
         }
-        "mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "wma" => {
+        "mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "wma" | "aiff"
+        | "aif" | "mka" => {
             return MediaKind::Audio;
         }
-        "mp4" | "mkv" | "webm" | "mov" | "avi" | "wmv" | "m4v" => {
+        "mp4" | "mkv" | "webm" | "mov" | "avi" | "wmv" | "m4v" | "ogv" | "flv" | "mts" | "m2ts"
+        | "3gp" | "mpg" | "mpeg" => {
+            return MediaKind::Video;
+        }
+        "ts" if decode_text_preview(bytes).is_none() => {
             return MediaKind::Video;
         }
         "txt" | "md" | "rs" | "toml" | "json" | "yaml" | "yml" | "xml" | "html" | "css" | "js"
@@ -82,6 +87,14 @@ pub fn classify_media_kind(logical_path: &str, bytes: &[u8]) -> MediaKind {
     }
 
     if bytes.len() > 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if brand == b"M4A " || brand == b"M4B " {
+            return MediaKind::Audio;
+        }
+        return MediaKind::Video;
+    }
+
+    if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         return MediaKind::Video;
     }
 

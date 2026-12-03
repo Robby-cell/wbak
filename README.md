@@ -28,7 +28,7 @@ cargo build --release
 
 The standalone CLI executable is produced at `target/release/wbak` (`target\release\wbak.exe` on Windows).
 The native GUI executable is produced at `target/release/wbak-gui` (`target\release\wbak-gui.exe` on Windows).
-(In-memory video playback uses Windows Media Foundation on Windows; image viewing, text/hex inspection, and Rodio audio playback work cross-platform.)
+(In-memory video and extended audio playback uses Windows Media Foundation on Windows and FFmpeg (`ffmpeg`/`ffprobe` over anonymous `memfd` in RAM) on Linux/Unix alongside pure-Rust Rodio audio; image viewing and text/hex inspection work cross-platform.)
 
 ---
 
